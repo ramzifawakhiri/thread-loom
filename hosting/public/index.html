@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0e1420">
+<title>Thread Loom</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a loom. Goals are the spine down the middle; each thread is a
+   strand of yarn running in from the left or right and tying into its goal. */
+:root {
+  color-scheme: dark;
+  --ink: #0e1420;
+  --ink-2: #151d2c;
+  --ink-3: #1f2a3d;
+  --rule: #2c3a55;
+  --bone: #ece6d6;
+  --dim: #8d97ab;
+  --y0: #7d879c;
+  --y1: #f4b740;
+  --y2: #f0705a;
+  --y3: #5cc3f0;
+  --y4: #7fdcae;
+  --y5: #c3a3f5;
+  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background:
+    repeating-linear-gradient(90deg, rgba(236,230,214,.022) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(0deg, rgba(236,230,214,.018) 0 1px, transparent 1px 7px),
+    radial-gradient(120% 90% at 50% 0%, #17223a 0%, var(--ink) 60%);
+  color: var(--bone);
+  font: 400 15px/1.4 var(--body);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--bone); outline-offset: 2px; }
+a { color: var(--bone); text-underline-offset: 3px; }
+input, textarea {
+  font: inherit; color: var(--bone); background: var(--ink); border: 1px solid var(--rule);
+  border-radius: 10px; padding: 9px 11px; width: 100%;
+}
+textarea { resize: vertical; min-height: 64px; }
+label { display: block; font: 400 11px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 5px; }
+
+/* ---------- top bar ---------- */
+.bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px;
+  padding: 14px 20px 12px; border-bottom: 1px solid var(--rule);
+}
+.brand { display: flex; align-items: baseline; gap: 12px; margin-right: auto; }
+.brand h1 { font: 700 26px/1 var(--display); margin: 0; letter-spacing: -.01em; }
+.brand time { font: 400 12px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.tally { display: flex; gap: 18px; }
+.tally div { display: flex; align-items: baseline; gap: 7px; }
+.tally b { font: 700 24px/1 var(--display); font-variant-numeric: tabular-nums; }
+.tally span { font: 400 11px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn {
+  border: 1px solid var(--rule); border-radius: 999px; padding: 8px 14px;
+  background: var(--ink-2); font-weight: 500; font-size: 14px; min-height: 38px;
+}
+.btn:hover { border-color: var(--dim); }
+.btn.primary { background: var(--bone); color: var(--ink); border-color: var(--bone); font-weight: 600; }
+.btn.small { min-height: 30px; padding: 4px 11px; font-size: 13px; }
+.btn[hidden] { display: none; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+/* ---------- roadmap tabs ---------- */
+.tabs { display: flex; align-items: flex-end; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--rule); overflow-x: auto; }
+.tab {
+  --yarn: var(--y0);
+  display: flex; align-items: baseline; gap: 8px; white-space: nowrap;
+  padding: 9px 16px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 12px 12px 0 0;
+  font: 700 16px/1 var(--display); color: var(--dim); position: relative; top: 1px;
+}
+.tab i { font: 400 11px var(--mono); font-style: normal; }
+.tab:hover { color: var(--bone); }
+.tab.on { color: var(--bone); background: var(--ink-2); border-color: var(--rule); box-shadow: inset 0 3px 0 var(--yarn); }
+.tab.new { font: 500 13px var(--body); }
+.about { display: flex; align-items: baseline; gap: 12px; padding: 10px 20px 0; color: var(--dim); font-size: 14px; }
+.about span { max-width: 90ch; }
+.about[hidden] { display: none; }
+
+/* ---------- the loom ---------- */
+.stage { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px 8px; }
+.weave {
+  position: relative; min-height: 100%;
+  display: grid; align-items: center;
+  grid-template-columns: minmax(200px, 1fr) clamp(56px, 9vw, 150px) minmax(210px, 290px) clamp(56px, 9vw, 150px) minmax(200px, 1fr);
+}
+.weave.narrow { grid-template-columns: minmax(0, 1fr) 48px minmax(132px, 38%); }
+.weave.narrow .col.right { display: none; }
+#wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.col { display: flex; flex-direction: column; gap: 7px; position: relative; z-index: 1; }
+.col.left { grid-column: 1; align-items: flex-end; }
+.spine { grid-column: 3; display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; }
+.col.right { grid-column: 5; align-items: flex-start; }
+
+.thread {
+  --yarn: var(--y0);
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center;
+  width: min(100%, 340px); text-align: left;
+  padding: 7px 12px; border-radius: 12px;
+  background: var(--ink-2); border: 1px solid var(--rule);
+  border-right: 3px solid var(--yarn);
+  transition: opacity .2s, transform .15s;
+}
+.col.right .thread { border-right: 1px solid var(--rule); border-left: 3px solid var(--yarn); }
+.thread:hover { transform: translateY(-1px); border-color: var(--yarn); }
+.thread, .goal { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.arming { animation: arm 2s linear forwards; }
+@keyframes arm {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--yarn) 0%, transparent); }
+  15% { box-shadow: 0 0 0 1px var(--yarn); }
+  100% { box-shadow: 0 0 0 5px var(--yarn), 0 10px 26px rgba(0,0,0,.45); }
+}
+.dragging { z-index: 6; transition: none !important; cursor: grabbing !important; box-shadow: 0 0 0 3px var(--yarn), 0 18px 40px rgba(0,0,0,.55) !important; opacity: .96; animation: none; }
+.weave.sorting #wires { opacity: .15; }
+@media (prefers-reduced-motion: reduce) { .arming { animation: none; box-shadow: 0 0 0 3px var(--yarn); } }
+.goal { position: relative; }
+.thread .mark { grid-row: 1 / span 2; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--yarn); }
+.thread.in_progress .mark { background: var(--yarn); box-shadow: 0 0 0 0 var(--yarn); animation: pulse 2.2s ease-out infinite; }
+.thread.done .mark { background: var(--yarn); border-color: var(--yarn); position: relative; }
+.thread.done .mark::after {
+  content: ""; position: absolute; left: 3px; top: 0px; width: 3px; height: 7px;
+  border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.thread.idle { background: transparent; border-style: dashed; }
+.thread.idle .mark { background: none; border-color: var(--y0); border-style: dashed; box-shadow: none; animation: none; }
+.thread.idle .title { color: var(--dim); }
+.thread .title { font-weight: 500; overflow-wrap: anywhere; line-height: 1.25; }
+.thread.done .title { color: var(--dim); }
+.thread .meta { font: 400 11px var(--mono); color: var(--dim); letter-spacing: .02em; }
+.dim { opacity: .16; }
+
+.goal {
+  --yarn: var(--y0);
+  text-align: left; width: 100%;
+  padding: 14px 16px; border-radius: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--yarn) 16%, var(--ink-2)), var(--ink-2));
+  border: 1px solid color-mix(in srgb, var(--yarn) 55%, var(--rule));
+  transition: opacity .2s;
+}
+.goal.on { box-shadow: 0 0 0 2px var(--yarn); }
+.goal .name { font: 700 19px/1.15 var(--display); text-wrap: balance; }
+.goal .why { color: var(--dim); font-size: 12.5px; margin-top: 4px; line-height: 1.35; }
+.goal .beads { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.goal .beads i { width: 16px; height: 6px; border-radius: 3px; border: 1px solid var(--yarn); }
+.goal .beads i.in_progress { background: color-mix(in srgb, var(--yarn) 55%, transparent); }
+.goal .beads i.done { background: var(--yarn); }
+.goal .count { font: 400 11px var(--mono); color: var(--dim); margin-top: 7px; }
+
+.wire { fill: none; stroke: var(--yarn); stroke-linecap: round; transition: opacity .2s; }
+.wire.started { stroke-width: 2; stroke-dasharray: 1 7; opacity: .75; }
+.wire.in_progress { stroke-width: 2.5; opacity: .5; }
+.wire.flow { stroke-width: 2.5; stroke-dasharray: 9 15; animation: flow 1.5s linear infinite; }
+.wire.done { stroke-width: 3.5; opacity: .32; }
+.wire.idle { stroke-width: 1.5; stroke-dasharray: 2 9; opacity: .3; }
+.knot { fill: var(--yarn); }
+.wire.dim, .knot.dim { opacity: .07; }
+@keyframes flow { to { stroke-dashoffset: -24; } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--yarn) 70%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
+@media (prefers-reduced-motion: reduce) { .wire.flow, .thread.in_progress .mark { animation: none; } }
+
+/* ---------- loose ends + status line ---------- */
+.loose { padding: 0 20px 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.loose[hidden] { display: none; }
+.loose .lbl { font: 400 11px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin-right: 4px; }
+.loose .thread { width: auto; max-width: 300px; border-right-width: 1px; border-style: dashed; }
+.foot { padding: 6px 20px 12px; font: 400 11px var(--mono); color: var(--dim); display: flex; gap: 14px; flex-wrap: wrap; }
+.foot .warn { color: var(--y1); }
+.empty { grid-column: 1 / -1; text-align: center; color: var(--dim); max-width: 46ch; margin: 0 auto; padding: 30px 0; }
+.empty b { color: var(--bone); font: 700 20px var(--display); display: block; margin-bottom: 6px; }
+
+/* ---------- sheet ---------- */
+.scrim { position: fixed; inset: 0; background: rgba(6,9,15,.6); z-index: 9; }
+.sheet {
+  position: fixed; z-index: 10; top: 0; right: 0; bottom: 0; width: min(480px, 100%);
+  background: var(--ink-2); border-left: 1px solid var(--rule);
+  display: flex; flex-direction: column; box-shadow: -24px 0 60px rgba(0,0,0,.45);
+}
+.scrim[hidden], .sheet[hidden] { display: none; }
+.sheet header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 18px 12px; border-bottom: 1px solid var(--rule); }
+.sheet header h2 { font: 700 21px/1.2 var(--display); margin: 0; flex: 1; text-wrap: balance; overflow-wrap: anywhere; }
+.sheet .body { padding: 16px 18px 22px; overflow: auto; display: flex; flex-direction: column; gap: 20px; }
+.sheet h3 { font: 400 11px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 8px; }
+.pill { display: inline-block; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; padding: 3px 9px; border-radius: 999px; border: 1px solid currentColor; }
+.pill.idle { color: var(--y0); border-style: dashed; } .pill.started { color: var(--dim); } .pill.in_progress { color: var(--y1); } .pill.done { color: var(--y4); }
+.where { font-size: 16.5px; line-height: 1.5; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font: 400 11px var(--mono); color: var(--dim); }
+.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.log li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; font-size: 14.5px; line-height: 1.4; }
+.log time { font: 400 11px var(--mono); color: var(--dim); padding-top: 3px; }
+pre.report { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 13px/1.55 var(--mono); background: var(--ink); border: 1px solid var(--rule); border-radius: 12px; padding: 14px; user-select: all; }
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--rule); border-radius: 10px; }
+.row span { flex: 1; overflow-wrap: anywhere; }
+.note { color: var(--dim); font-size: 13px; margin: 0; }
+
+/* links, in a thread and in the repo */
+.links { display: flex; flex-direction: column; gap: 8px; }
+.link { border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; background: var(--ink-3); }
+.link .top { display: flex; align-items: flex-start; gap: 10px; }
+.link .top a { flex: 1; font-weight: 500; overflow-wrap: anywhere; }
+.link .desc { color: var(--dim); font-size: 13.5px; margin-top: 4px; overflow-wrap: anywhere; }
+.link .cat, .link .from { font: 400 11px var(--mono); color: var(--dim); margin-top: 5px; }
+.tag { font: 500 11px var(--mono); color: var(--y4); text-transform: uppercase; letter-spacing: .06em; padding-top: 5px; white-space: nowrap; }
+.form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--rule); }
+.form .go { display: flex; gap: 8px; }
+.shelf { display: flex; flex-direction: column; gap: 6px; }
+.shelf > h4 { font: 700 18px/1.2 var(--display); margin: 0 0 2px; }
+.shelf .sub { font: 500 12px var(--mono); color: var(--bone); letter-spacing: .04em; margin: 8px 0 2px; }
+.shelf .sub::before { content: "→ "; color: var(--dim); }
+/* the task bag */
+.tasks { display: flex; flex-direction: column; gap: 8px; }
+.task {
+  --yarn: var(--y0); position: relative;
+  display: grid; grid-template-columns: 18px 22px 1fr auto; gap: 2px 9px; align-items: start;
+  padding: 10px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--yarn); border-radius: 12px; background: var(--ink-3);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.task.movable { cursor: grab; }
+.task .n { font: 500 12px var(--mono); color: var(--dim); padding-top: 3px; }
+.task .text { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.task .why { color: var(--dim); font-size: 13.5px; margin-top: 3px; overflow-wrap: anywhere; }
+.task .from { font: 400 11px var(--mono); color: var(--dim); margin-top: 5px; }
+.task .acts { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.task .acts .quiet { align-self: flex-end; }
+.task .tick { width: 19px; height: 19px; margin: 1px 0 0; accent-color: var(--bone); cursor: pointer; }
+.task .text { transition: color .25s; }
+.task.off { border-left-color: var(--rule); }
+.seg { display: flex; gap: 8px; }
+.said { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.task.done .text { color: var(--dim); text-decoration: line-through; }
+.taskadd { display: flex; gap: 8px; }
+.taskadd input { flex: 1; min-width: 0; }
+.about #about-tasks { margin-left: auto; white-space: nowrap; }
+.quiet { align-self: flex-start; color: var(--dim); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; padding: 4px 0; }
+
+/* ---------- the key, asked once per device ---------- */
+.gate { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: var(--ink); }
+.gate[hidden] { display: none; }
+.gate form { width: min(380px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.gate h2 { font: 700 30px/1.1 var(--display); margin: 0; }
+.gate p { margin: 0; color: var(--dim); }
+.gate .err { color: var(--y2); min-height: 1.4em; font-size: 13.5px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="brand"><h1>Thread Loom</h1><time id="today"></time></div>
+  <div class="tally" aria-label="Open threads by state">
+    <div><b id="n-prog">0</b><span>in progress</span></div>
+    <div><b id="n-start">0</b><span>started</span></div>
+    <div><b id="n-idle">0</b><span>idle</span></div>
+    <div><b id="n-done">0</b><span>done today</span></div>
+  </div>
+  <div class="actions">
+    <button class="btn primary" id="btn-report" type="button">Today's report</button>
+    <button class="btn" id="btn-repo" type="button">Repo</button>
+    <button class="btn" id="btn-rested" type="button" hidden>Resting</button>
+  </div>
+</div>
+
+<nav class="tabs" id="tabs" aria-label="Roadmaps"></nav>
+<div class="about" id="about" hidden><span id="about-text"></span><button class="quiet" id="about-edit" type="button">Edit</button><button class="btn small" id="about-tasks" type="button">Tasks</button></div>
+
+<div class="stage" id="stage">
+  <div class="weave" id="weave">
+    <svg id="wires" aria-hidden="true"></svg>
+    <div class="col left" id="col-left"></div>
+    <div class="spine" id="spine"></div>
+    <div class="col right" id="col-right"></div>
+  </div>
+</div>
+<div class="loose" id="loose" hidden></div>
+<div class="foot"><span id="src"></span><span id="fresh"></span><span class="warn" id="warn"></span></div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" hidden>
+  <header><h2 id="sheet-title"></h2><button class="btn" id="sheet-close" type="button">Close</button></header>
+  <div class="body" id="sheet-body"></div>
+</aside>
+
+<div class="gate" id="gate" hidden>
+  <form id="gate-form" autocomplete="off">
+    <h2>Thread Loom</h2>
+    <p>Enter the board key. This device keeps it after the first time.</p>
+    <div><label for="gate-key">Board key</label><input id="gate-key" type="password" autocomplete="off" required></div>
+    <button class="btn primary" type="submit">Open the board</button>
+    <div class="err" id="gate-err" role="alert"></div>
+  </form>
+</div>
+<datalist id="cats"></datalist>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+  // The function's address comes from config.js, which setup.mjs writes (see config.example.js).
+  const API = String((window.THREAD_LOOM || {}).api || '').replace(/\/+$/, '');
+  const KEY_AT = 'thread-loom-key';
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const SVG = 'http://www.w3.org/2000/svg';
+  const LABEL = { started: 'Started', in_progress: 'In progress', done: 'Done' };
+  const RANK = { in_progress: 0, started: 1, done: 2 };
+  const IDLE_AFTER = 24 * 3600 * 1000;
+  const isOpen = (k) => (k.status || 'open') === 'open'; // a task still in the bag: not done, not started
+  const rank = (t) => (t.idle ? 3 : RANK[t.status]);
+  const word = (t) => (t.idle ? 'Idle' : LABEL[t.status]);
+  const YARN = ['--y0', '--y1', '--y2', '--y3', '--y4', '--y5'];
+
+  const TAB_AT = 'thread-loom-tab';
+  const state = { layout: { goalOrder: {}, sides: {} }, roadmaps: [], tab: (() => { try { return localStorage.getItem(TAB_AT) || ''; } catch (e) { return ''; } })(), goals: [], threads: [], repo: [], tasks: [], taskOrderedBy: {}, report: '', focus: null, sheet: null, loaded: false, adding: null, manual: false };
+
+  /* ---------- talking to the board data ---------- */
+  const key = () => { try { return localStorage.getItem(KEY_AT) || ''; } catch (e) { return ''; } };
+  class NoKey extends Error {}
+  async function api(method, route, body, withKey) {
+    const res = await fetch(API + route, {
+      method, cache: 'no-store',
+      headers: Object.assign({ 'x-board-key': withKey || key() }, body ? { 'content-type': 'application/json' } : {}),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.status === 401) throw new NoKey();
+    if (!res.ok) throw new Error('The board answered ' + res.status);
+    return res.json();
+  }
+  function showGate(msg) {
+    try { localStorage.removeItem(KEY_AT); } catch (e) {}
+    $('gate').hidden = false; $('gate-err').textContent = msg || ''; $('gate-key').value = ''; $('gate-key').focus();
+  }
+  $('gate-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const k = $('gate-key').value.trim(); if (!k) return;
+    $('gate-err').textContent = '';
+    try {
+      take(await api('GET', '/board', null, k));
+      try { localStorage.setItem(KEY_AT, k); } catch (e2) {}
+      $('gate').hidden = true;
+    } catch (err) {
+      $('gate-err').textContent = err instanceof NoKey ? 'That key is not right.' : "Can't reach the board. Check the connection and try again.";
+    }
+  });
+
+  function take(data) {
+    state.layout = data.layout || { goalOrder: {}, sides: {} }; state.roadmaps = data.roadmaps || []; state.goals = data.goals || []; state.threads = data.threads || []; state.repo = data.repo || []; state.tasks = data.tasks || []; state.taskOrderedBy = data.taskOrderedBy || {}; state.report = data.report || '';
+    state.loaded = true; state.fetched = Date.now(); $('warn').textContent = '';
+    render();
+  }
+  let busy = false;
+  async function refresh() {
+    if (busy || !key()) return; busy = true;
+    try { take(await api('GET', '/board')); }
+    catch (err) {
+      if (err instanceof NoKey) showGate('The key on this device no longer works. Enter it again.');
+      else $('warn').textContent = "Can't reach the board. What you see may be out of date.";
+    }
+    busy = false;
+  }
+  async function save(route, body) {
+    try { await api('POST', route, body); $('warn').textContent = ''; }
+    catch (err) {
+      if (err instanceof NoKey) { showGate('The key on this device no longer works. Enter it again.'); return false; }
+      $('warn').textContent = 'Could not save that change. Try again.'; return false;
+    }
+    for (let i = 0; busy && i < 100; i++) await new Promise((r) => setTimeout(r, 50)); // let a poll in flight finish first
+    await refresh(); return true;
+  }
+
+  const dayKey = (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+  function threads() {
+    const known = new Set(state.goals.map((g) => g.id));
+    return state.threads.map((t) => Object.assign({}, t, {
+      goal: known.has(t.goal) ? t.goal : '',
+      stale: t.status === 'done' && !t.today, // finished on an earlier day: off the board
+      idle: t.status !== 'done' && Date.now() - new Date(t.updated).getTime() > IDLE_AFTER, // no report for a day: still on the board, shown quiet
+    }));
+  }
+  const ago = (iso) => {
+    const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 6e4));
+    if (m < 1) return 'just now'; if (m < 60) return m + 'm ago';
+    const h = Math.round(m / 60); if (h < 24) return h + 'h ago';
+    return Math.round(h / 24) + 'd ago';
+  };
+  const yarnOf = (goalId) => { const g = state.goals.find((x) => x.id === goalId); return 'var(' + (YARN[g ? (Number(g.color) || 0) % YARN.length : 0]) + ')'; };
+  const safeUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+
+  /* ---------- render ---------- */
+  let queued = false;
+  function render() {
+    if (queued) return; queued = true;
+    const go = () => { if (!queued) return; queued = false; paint(); };
+    requestAnimationFrame(go); setTimeout(go, 150); // the timer covers a window that is not being drawn yet
+  }
+
+  // Hold a card still for two seconds and it lifts; then it follows the pointer until let go.
+  // Moving before it lifts cancels the hold, so the page still scrolls and a tap is still a tap.
+  const HOLD_MS = 2000;
+  function draggable(node, onDrop) {
+    let start = null, live = false, timer = 0, box = null, top0 = 0, last = null, raf = 0;
+    const place = () => { if (live && last) node.style.transform = 'translate(' + (last.x - start.x) + 'px,' + (last.y - start.y + (box ? box.scrollTop - top0 : 0)) + 'px) scale(1.04)'; };
+    const creep = () => {
+      raf = 0; if (!live) return;
+      if (box && last) { const r = box.getBoundingClientRect(), edge = 64; const up = r.top + edge - last.y, down = last.y - (r.bottom - edge); // closer to the edge scrolls faster
+        if (up > 0) box.scrollTop -= Math.min(22, 6 + up / 3); else if (down > 0) box.scrollTop += Math.min(22, 6 + down / 3); place(); }
+      raf = requestAnimationFrame(creep);
+    };
+    const stopHold = () => { clearTimeout(timer); timer = 0; node.classList.remove('arming'); if (state.holding === node) { state.holding = null; render(); } };
+    const lift = () => {
+      timer = 0; if (!start) return;
+      if (!node.isConnected || state.holding !== node) { start = null; stopHold(); return; }
+      state.holding = null; live = true; state.dragging = true;
+      box = node.closest('.sheet .body, .stage'); top0 = box ? box.scrollTop : 0; last = { x: start.x, y: start.y }; raf = requestAnimationFrame(creep);
+      node.classList.remove('arming'); node.classList.add('dragging'); $('weave').classList.add('sorting');
+      try { node.setPointerCapture(start.id); } catch (err) {}
+      if (navigator.vibrate) navigator.vibrate(25);
+    };
+    node.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || start || state.holding || state.dragging) return;
+      const inner = e.target.closest('button, a, input, textarea');
+      if (inner && inner !== node) return; // a button inside the card is pressed, not the card
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId }; live = false; state.holding = node;
+      try { node.setPointerCapture(e.pointerId); } catch (err) {} // the release reaches this card wherever it happens
+      node.classList.add('arming'); timer = setTimeout(lift, HOLD_MS);
+    });
+    node.addEventListener('pointermove', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!live) { if (Math.hypot(dx, dy) > 10) { stopHold(); start = null; } return; }
+      last = { x: e.clientX, y: e.clientY }; place();
+      e.preventDefault();
+    });
+    const end = (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const was = live; live = false; cancelAnimationFrame(raf); raf = 0; start = null; stopHold();
+      if (!was) return;
+      node.dataset.dragged = '1'; setTimeout(() => { delete node.dataset.dragged; }, 80);
+      state.dragging = false; node.classList.remove('dragging'); $('weave').classList.remove('sorting');
+      if (e.type === 'pointerup') onDrop(e, node); node.style.transform = ''; render();
+    };
+    node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
+    // Once lifted, a finger moves the card, not the page; and a long press opens no menu.
+    node.addEventListener('touchmove', (e) => { if (live) e.preventDefault(); }, { passive: false });
+    node.addEventListener('contextmenu', (e) => { if (live || timer) e.preventDefault(); });
+  }
+  function setSide(id, side) {
+    state.layout.sides = Object.assign({}, state.layout.sides, { [id]: side }); render();
+    save('/layout', { thread: id, side });
+  }
+
+  function chip(t) {
+    const b = el('button', 'thread ' + t.status + (t.idle ? ' idle' : ''));
+    b.type = 'button'; b.dataset.id = t.id; b.dataset.goal = t.goal;
+    b.style.setProperty('--yarn', yarnOf(t.goal));
+    b.append(el('span', 'mark'), el('span', 'title', t.title));
+    b.append(el('span', 'meta', word(t) + ' · ' + ago(t.updated) + (t.sessions > 1 ? ' · ' + t.sessions + ' sessions' : '')));
+    b.setAttribute('aria-label', t.title + ', ' + word(t));
+    b.addEventListener('click', () => { if (!b.dataset.dragged) openSheet({ kind: 'thread', id: t.id }); });
+    // Hold, then drag a thread across the spine to put it on the other side.
+    draggable(b, (e) => {
+      if ($('weave').classList.contains('narrow') || !b.dataset.side) return;
+      const sp = $('spine').getBoundingClientRect(), side = e.clientX < sp.left + sp.width / 2 ? 'left' : 'right';
+      if (side !== b.dataset.side) setSide(t.id, side);
+    });
+    return b;
+  }
+
+  function paint() {
+    if (state.dragging || state.holding) return;
+    const all = threads();
+    const open = all.filter((t) => !t.rested && !t.stale);
+    // One roadmap per tab: its goals make the spine, its threads tie into them.
+    const map = state.roadmaps.find((r) => r.id === state.tab) || state.roadmaps[0] || { id: '', name: '', description: '' };
+    const inMap = new Set(state.goals.filter((g) => !map.id || g.roadmap === map.id).map((g) => g.id));
+    const dragged = (state.layout.goalOrder || {})[map.id] || [];
+    const place = (g) => { const i = dragged.indexOf(g.id); return i < 0 ? 1000 + (g.order || 0) : i; };
+    const goals = state.goals.filter((g) => inMap.has(g.id)).sort((a, b) => place(a) - place(b));
+    const shown = open.filter((t) => !t.goal || inMap.has(t.goal));
+    const tabs = $('tabs'); tabs.replaceChildren();
+    for (const r of state.roadmaps) {
+      const ids = new Set(state.goals.filter((g) => g.roadmap === r.id).map((g) => g.id));
+      const n = open.filter((t) => ids.has(t.goal)).length;
+      const b = el('button', 'tab' + (r.id === map.id ? ' on' : ''), r.name); b.type = 'button';
+      b.style.setProperty('--yarn', 'var(' + YARN[(Number(r.color) || 0) % YARN.length] + ')');
+      b.append(el('i', null, String(n))); b.setAttribute('aria-pressed', r.id === map.id ? 'true' : 'false');
+      b.addEventListener('click', () => { state.tab = r.id; state.focus = null; try { localStorage.setItem(TAB_AT, r.id); } catch (e) {} render(); });
+      tabs.append(b);
+    }
+    if (state.loaded) {
+      const add = el('button', 'tab new', '+ New roadmap'); add.type = 'button';
+      add.addEventListener('click', () => openSheet({ kind: 'roadmap', id: '' }));
+      tabs.append(add);
+    }
+    $('about').hidden = !map.id; $('about-text').textContent = map.description || 'No description yet.';
+    $('about-edit').onclick = () => openSheet({ kind: 'roadmap', id: map.id });
+    const bag = state.tasks.filter((k) => k.roadmap === map.id && isOpen(k)).length;
+    $('about-tasks').textContent = bag ? 'Tasks · ' + bag : 'Tasks';
+    $('about-tasks').onclick = () => openSheet({ kind: 'tasks', id: map.id });
+    const weave = $('weave'), left = $('col-left'), right = $('col-right'), spine = $('spine');
+    const narrow = $('stage').clientWidth < 860;
+    weave.classList.toggle('narrow', narrow);
+    left.replaceChildren(); right.replaceChildren(); spine.replaceChildren();
+    weave.querySelectorAll('.empty').forEach((n) => n.remove());
+
+    $('today').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    $('n-prog').textContent = shown.filter((t) => t.status === 'in_progress' && !t.idle).length;
+    $('n-start').textContent = shown.filter((t) => t.status === 'started' && !t.idle).length;
+    $('n-idle').textContent = shown.filter((t) => t.idle).length;
+    $('n-done').textContent = all.filter((t) => t.status === 'done' && t.today && (!t.goal || inMap.has(t.goal))).length;
+
+    for (const g of goals) {
+      const mine = shown.filter((t) => t.goal === g.id).sort((a, b) => rank(a) - rank(b) || (a.updated < b.updated ? 1 : -1));
+      const card = el('button', 'goal' + (state.focus === g.id ? ' on' : ''));
+      card.type = 'button'; card.dataset.goal = g.id;
+      card.style.setProperty('--yarn', yarnOf(g.id));
+      card.append(el('div', 'name', g.name || g.id));
+      if (g.why) card.append(el('div', 'why', g.why));
+      const beads = el('div', 'beads');
+      mine.forEach((t) => beads.append(el('i', t.idle ? 'idle' : t.status)));
+      if (mine.length) card.append(beads);
+      const moving = mine.filter((t) => t.status === 'in_progress' && !t.idle).length, done = mine.filter((t) => t.status === 'done').length, idle = mine.filter((t) => t.idle).length;
+      card.append(el('div', 'count', mine.length ? mine.length + ' threads · ' + moving + ' moving · ' + idle + ' idle' + (done ? ' · ' + done + ' done' : '') : 'no open threads'));
+      card.setAttribute('aria-pressed', state.focus === g.id ? 'true' : 'false');
+      card.addEventListener('click', () => { if (card.dataset.dragged) return; state.focus = state.focus === g.id ? null : g.id; render(); });
+      if (goals.length > 1) {
+        // Hold, then drag a goal up or down to reorder the spine.
+        card.classList.add('movable');
+        draggable(card, () => {
+          const order = [...spine.querySelectorAll('.goal')].map((n) => { const r = n.getBoundingClientRect(); return { id: n.dataset.goal, y: r.top + r.height / 2 }; }).sort((a, b) => a.y - b.y).map((x) => x.id);
+          if (order.join() === goals.map((x) => x.id).join()) return;
+          state.layout.goalOrder = Object.assign({}, state.layout.goalOrder, { [map.id]: order });
+          save('/layout', { roadmap: map.id, goals: order });
+        });
+      }
+      spine.append(card);
+      for (const t of mine) {
+        const c = chip(t);
+        // A thread sits on the left; one that forked from another thread starts on the right. Dragging overrides both.
+        const side = narrow ? 'left' : (state.layout.sides || {})[t.id] || (t.forkOf ? 'right' : 'left');
+        c.dataset.side = side; (side === 'left' ? left : right).append(c);
+      }
+    }
+    if (!goals.length || !shown.length) {
+      const e = el('div', 'empty');
+      e.append(el('b', null, state.loaded ? 'No open threads on the loom' : 'Reading the board'));
+      e.append(state.loaded ? 'Each Claude session adds its own thread here when real work starts.' : 'One moment.');
+      if (!goals.length) weave.append(e); else { e.style.gridColumn = '1'; left.append(e); }
+    }
+
+    const loose = $('loose'), free = shown.filter((t) => !t.goal);
+    loose.replaceChildren(); loose.hidden = !free.length;
+    if (free.length) { loose.append(el('span', 'lbl', 'Not tied to a goal yet')); free.forEach((t) => loose.append(chip(t))); }
+
+    if (state.focus) document.querySelectorAll('.weave .thread, .goal').forEach((n) => n.classList.toggle('dim', n.dataset.goal !== state.focus));
+
+    const resting = all.filter((t) => t.rested).length;
+    $('btn-rested').hidden = !resting; $('btn-rested').textContent = 'Resting · ' + resting;
+    $('btn-repo').textContent = state.repo.length ? 'Repo · ' + state.repo.length : 'Repo';
+    $('src').textContent = state.loaded ? 'Live board' : '';
+    const last = all.reduce((m, t) => (t.updated > m ? t.updated : m), '');
+    $('fresh').textContent = last ? 'last report ' + ago(last) : '';
+    const cats = $('cats'); cats.replaceChildren();
+    [...new Set(state.repo.map((r) => r.category).filter(Boolean))].sort().forEach((c) => { const o = el('option'); o.value = c; cats.append(o); });
+    wires();
+    // A sheet with a form open is left alone so typing is not lost on refresh.
+    const box = $('task-new'), typing = box && (box.value || document.activeElement === box);
+    if (state.sheet && !state.adding && !state.manual && state.sheet.kind !== 'roadmap' && !typing) drawSheet();
+  }
+
+  function wires() {
+    const svg = $('wires'), weave = $('weave'), box = weave.getBoundingClientRect();
+    svg.replaceChildren();
+    svg.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
+    document.querySelectorAll('.spine .goal').forEach((card) => {
+      const gr = card.getBoundingClientRect();
+      for (const side of ['left', 'right']) {
+        const chips = [...weave.querySelectorAll('.thread[data-side="' + side + '"]')].filter((c) => c.dataset.goal === card.dataset.goal);
+        chips.forEach((c, i) => {
+          const cr = c.getBoundingClientRect(), s = side === 'left' ? 1 : -1;
+          const x1 = (side === 'left' ? cr.right : cr.left) - box.left, y1 = cr.top + cr.height / 2 - box.top;
+          const x2 = (side === 'left' ? gr.left : gr.right) - box.left, y2 = gr.top - box.top + gr.height * (i + 1) / (chips.length + 1);
+          const bend = Math.abs(x2 - x1) * 0.55;
+          const d = 'M' + x1 + ',' + y1 + ' C' + (x1 + s * bend) + ',' + y1 + ' ' + (x2 - s * bend) + ',' + y2 + ' ' + x2 + ',' + y2;
+          const status = c.classList.contains('idle') ? 'idle' : c.classList.contains('done') ? 'done' : c.classList.contains('in_progress') ? 'in_progress' : 'started';
+          const dim = state.focus && state.focus !== card.dataset.goal ? ' dim' : '';
+          const yarn = c.style.getPropertyValue('--yarn');
+          const add = (cls) => { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); p.setAttribute('class', 'wire ' + cls + dim); p.style.setProperty('--yarn', yarn); svg.append(p); };
+          add(status);
+          if (status === 'in_progress') add('flow');
+          const k = document.createElementNS(SVG, 'circle');
+          k.setAttribute('cx', x2); k.setAttribute('cy', y2); k.setAttribute('r', status === 'done' ? 5 : 3);
+          k.setAttribute('class', 'knot' + dim); k.style.setProperty('--yarn', yarn); svg.append(k);
+        });
+      }
+    });
+  }
+
+  /* ---------- sheet ---------- */
+  function openSheet(s) { state.sheet = s; state.adding = null; state.manual = false; $('sheet').hidden = false; $('scrim').hidden = false; drawSheet(); $('sheet-close').focus(); }
+  function closeSheet() { state.sheet = null; state.adding = null; state.manual = false; $('sheet').hidden = true; $('scrim').hidden = true; $('sheet-body').replaceChildren(); }
+  $('sheet-close').addEventListener('click', closeSheet);
+  $('scrim').addEventListener('click', closeSheet);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sheet) closeSheet(); });
+
+  const field = (labelText, node, id) => { const d = el('div'); const l = el('label', null, labelText); l.htmlFor = id; node.id = id; d.append(l, node); return d; };
+  const anchor = (url, text) => { const a = el('a', null, text || url); const u = safeUrl(url); if (u) { a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; } return a; };
+
+  // The small form that files a link in the repo: where it goes and what it is.
+  function repoForm(link, thread, done) {
+    const f = el('form', 'form');
+    const withUrl = !link.url;
+    const url = el('input'); url.type = 'url'; url.placeholder = 'https://'; url.required = true;
+    const label = el('input'); label.type = 'text'; label.value = link.label || ''; label.maxLength = 140;
+    const cat = el('input'); cat.type = 'text'; cat.setAttribute('list', 'cats'); cat.value = link.category || ''; cat.placeholder = 'Acme > Sales'; cat.required = true; cat.maxLength = 120;
+    const desc = el('textarea'); desc.value = link.desc || ''; desc.maxLength = 400;
+    if (withUrl) f.append(field('Link', url, 'rf-url'), field('Name', label, 'rf-label'));
+    f.append(field('Category', cat, 'rf-cat'), field('Description', desc, 'rf-desc'));
+    const go = el('div', 'go');
+    const ok = el('button', 'btn primary small', 'Add to repo'); ok.type = 'submit';
+    const no = el('button', 'btn small', 'Cancel'); no.type = 'button'; no.addEventListener('click', done);
+    go.append(ok, no); f.append(go);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); ok.disabled = true;
+      const sent = await save('/repo', {
+        url: withUrl ? url.value.trim() : link.url, label: (withUrl ? label.value.trim() : link.label) || '',
+        category: cat.value.trim(), desc: desc.value.trim(), thread: thread ? thread.id : '', threadTitle: thread ? thread.title : '',
+      });
+      ok.disabled = false; if (sent) done();
+    });
+    setTimeout(() => (withUrl ? url : cat).focus(), 0);
+    return f;
+  }
+
+  function drawSheet() {
+    const s = state.sheet, body = $('sheet-body');
+    const typed = $('task-new') ? { text: $('task-new').value, focus: document.activeElement === $('task-new') } : null; // kept across a redraw
+    body.replaceChildren();
+    const section = (title) => { const d = el('section'); d.append(el('h3', null, title)); body.append(d); return d; };
+
+    if (s.kind === 'report') {
+      $('sheet-title').textContent = "Today's report";
+      const text = state.report || 'Nothing reported today yet.';
+      const copy = el('button', 'btn primary', 'Copy the report'); copy.type = 'button';
+      copy.addEventListener('click', () => {
+        navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Select the text below and copy it'; });
+      });
+      body.append(copy, el('pre', 'report', text));
+      body.append(el('p', 'note', 'Built from what each thread reported today. Resting threads still count here.'));
+      return;
+    }
+
+    if (s.kind === 'roadmap') {
+      const r = state.roadmaps.find((x) => x.id === s.id);
+      $('sheet-title').textContent = r ? 'Roadmap: ' + r.name : 'New roadmap';
+      const f = el('form', 'form'); f.style.cssText = 'margin:0;padding:0;border:0';
+      const name = el('input'); name.type = 'text'; name.required = true; name.maxLength = 60; name.value = r ? r.name : ''; name.placeholder = 'Product launch';
+      const desc = el('textarea'); desc.maxLength = 500; desc.value = r ? r.description : ''; desc.placeholder = 'What this roadmap is for. Sessions read this to decide whether they belong here.';
+      desc.style.minHeight = '110px';
+      const ok = el('button', 'btn primary', r ? 'Save' : 'Create roadmap'); ok.type = 'submit'; ok.style.alignSelf = 'flex-start';
+      f.append(field('Name', name, 'rm-name'), field('Description', desc, 'rm-desc'), ok);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault(); ok.disabled = true;
+        const body = { name: name.value.trim(), description: desc.value.trim() }; if (r) body.id = r.id;
+        let made = '';
+        try { made = (await api('POST', '/roadmap', body)).id; }
+        catch (err) { ok.disabled = false; $('warn').textContent = 'Could not save the roadmap. Try again.'; return; }
+        if (!r && made) { state.tab = made; try { localStorage.setItem(TAB_AT, made); } catch (e2) {} }
+        closeSheet(); refresh();
+      });
+      body.append(f);
+      body.append(el('p', 'note', r ? 'Each Claude session reads this description to decide whether its work belongs on this roadmap.' : 'A new roadmap is a new tab. Sessions read its description and tie themselves to it when their work belongs there.'));
+      if (r && state.roadmaps.length > 1) {
+        const rm = el('button', 'quiet', 'Remove this roadmap'); rm.type = 'button';
+        rm.addEventListener('click', async () => {
+          if (rm.dataset.sure !== '1') { rm.dataset.sure = '1'; rm.textContent = 'Tap again to remove. Its threads stay, shown as not tied to a goal.'; return; }
+          rm.disabled = true; state.tab = ''; closeSheet(); await save('/roadmap/remove', { id: r.id });
+        });
+        body.append(rm);
+      }
+      setTimeout(() => name.focus(), 0);
+      return;
+    }
+
+    if (s.kind === 'tasks') {
+      const map = state.roadmaps.find((x) => x.id === s.id);
+      if (!map) { closeSheet(); return; }
+      $('sheet-title').textContent = 'Tasks: ' + map.name;
+      const yarn = 'var(' + YARN[(Number(map.color) || 0) % YARN.length] + ')';
+      const known = new Set(state.roadmaps.map((x) => x.id));
+      const open = state.tasks.filter((k) => k.roadmap === map.id && isOpen(k));
+      const gone = state.tasks.filter((k) => k.roadmap === map.id && !isOpen(k)); // done or started, newest first
+      const lost = state.tasks.filter((k) => !known.has(k.roadmap) && isOpen(k));
+      const view = s.view === 'done' ? 'done' : 'todo';
+      const act = (route, body) => async (e) => { e.currentTarget.disabled = true; await save(route, body); if (state.sheet === s) drawSheet(); };
+
+      const seg = el('div', 'seg');
+      for (const [id, text] of [['todo', 'To do · ' + open.length], ['done', 'Done · ' + gone.length]]) {
+        const b = el('button', 'btn small' + (view === id ? ' primary' : ''), text); b.type = 'button'; b.setAttribute('aria-pressed', view === id ? 'true' : 'false');
+        b.addEventListener('click', () => { s.view = id; s.said = null; drawSheet(); });
+        seg.append(b);
+      }
+      body.append(seg);
+      if (s.said) {
+        const p = el('p', 'note said'); p.append(el('span', null, s.said.text));
+        if (s.said.link) { const a = el('a', null, 'Start it on this device'); a.href = s.said.link; p.append(a); }
+        body.append(p);
+      }
+
+      const f = el('form', 'taskadd');
+      const box = el('input'); box.type = 'text'; box.id = 'task-new'; box.maxLength = 300; box.placeholder = 'Add a task for later'; box.setAttribute('aria-label', 'Add a task to ' + map.name);
+      const ok = el('button', 'btn primary small', 'Add'); ok.type = 'submit';
+      f.append(box, ok);
+      if (typed) { box.value = typed.text; if (typed.focus) setTimeout(() => box.focus(), 0); }
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault(); const text = box.value.trim(); if (!text) return;
+        ok.disabled = true; const sent = await save('/task', { text, roadmap: map.id });
+        if (sent) { box.value = ''; box.blur(); drawSheet(); } else ok.disabled = false;
+      });
+      if (view === 'todo') body.append(f);
+
+      const by = state.taskOrderedBy[map.id];
+      const how = open.length > 1 ? ' Hold a task for 2 seconds, then drag it up or down.' : '';
+      if (view === 'todo') body.append(el('p', 'note', !open.length ? 'The bag is empty. Add a task here, or tell any Claude session to "add a task for later".'
+        : !by ? 'Top is first. In the order they were added.' + how
+        : by.who === 'auto' ? 'Top is first. Prioritized automatically' + (by.name ? ' by ' + by.name : '') + ', ' + ago(by.at) + (by.note ? ': ' + by.note : '.') + how
+        : 'Top is first. You set this order ' + ago(by.at) + '.' + how));
+
+      const row = (k, i, movable) => {
+        const off = !isOpen(k);
+        const r = el('div', 'task' + (k.status === 'done' ? ' done' : '') + (off ? ' off' : '') + (movable ? ' movable' : '')); r.dataset.id = k.id; r.style.setProperty('--yarn', yarn);
+        // The checkbox: tick it and the task is struck through, then moves to Done. Untick it there to bring it back.
+        const tick = el('input', 'tick'); tick.type = 'checkbox'; tick.checked = k.status === 'done'; tick.setAttribute('aria-label', (tick.checked ? 'Not done: ' : 'Done: ') + k.text);
+        tick.addEventListener('change', async () => {
+          tick.disabled = true; r.classList.toggle('done', tick.checked);
+          await new Promise((go) => setTimeout(go, 500)); // long enough to see it struck through
+          await save('/task/done', { id: k.id, done: tick.checked }); if (state.sheet === s) drawSheet();
+        });
+        const mid = el('div'); mid.append(el('div', 'text', k.text));
+        if (k.why) mid.append(el('div', 'why', k.why));
+        mid.append(el('div', 'from', (k.threadTitle ? 'from ' + k.threadTitle + ' · ' : '') + (k.status === 'done' ? 'done ' + ago(k.doneAt) : k.status === 'started' ? 'started ' + ago(k.startedAt) : 'added ' + ago(k.at))));
+        const acts = el('div', 'acts');
+        if (k.status === 'started') {
+          const back = el('button', 'btn small', 'Put back'); back.type = 'button';
+          back.addEventListener('click', act('/task/done', { id: k.id, done: false }));
+          acts.append(back);
+        } else if (!off) {
+          // Start: the task leaves the list and a new Claude session opens on the desktop with it written in.
+          const go = el('button', 'btn primary small', 'Start'); go.type = 'button'; go.setAttribute('aria-label', 'Start ' + k.text + ' in a new session');
+          go.addEventListener('click', async () => {
+            go.disabled = true; let res;
+            try { res = await api('POST', '/task/start', { id: k.id }); }
+            catch (err) { go.disabled = false; if (err instanceof NoKey) showGate('The key on this device no longer works. Enter it again.'); else $('warn').textContent = 'Could not start that task. Try again.'; return; }
+            s.said = res.helper ? { text: 'Opening a new session on your desktop with this written in: ' + k.text }
+              : { text: 'The desktop helper is not running, so the session was opened on this device instead. Nothing opened?', link: 'claude://code/new?q=' + encodeURIComponent(res.prompt || k.text) };
+            // No helper on the desktop: open the app's new-session link right here, so Start always does something.
+            if (!res.helper) { try { window.location.href = s.said.link; } catch (_) {} }
+            for (let n = 0; busy && n < 100; n++) await new Promise((w) => setTimeout(w, 50));
+            await refresh(); if (state.sheet === s) drawSheet();
+          });
+          acts.append(go);
+        }
+        const rm = el('button', 'quiet', 'Remove'); rm.type = 'button'; rm.setAttribute('aria-label', 'Remove the task ' + k.text);
+        rm.addEventListener('click', act('/task/remove', { id: k.id }));
+        acts.append(rm);
+        r.append(el('span', 'n', off ? '' : String(i + 1)), tick, mid, acts);
+        return r;
+      };
+
+      if (view === 'done') {
+        if (!gone.length) body.append(el('p', 'note', 'Nothing done or started yet.'));
+        else { const l = el('div', 'tasks'); gone.forEach((k, i) => l.append(row(k, i, false))); body.append(l); }
+        body.append(el('p', 'note', 'Done and started tasks stay here for two weeks. Untick a task, or press Put back, to return it to the list.'));
+        return;
+      }
+
+      const list = el('div', 'tasks');
+      open.forEach((k, i) => {
+        const r = row(k, i, open.length > 1);
+        if (open.length > 1) draggable(r, () => {
+          // Where each row sits now, top to bottom, is the new priority.
+          const ids = [...list.children].map((n) => { const b = n.getBoundingClientRect(); return { id: n.dataset.id, y: b.top + b.height / 2 }; }).sort((a, b) => a.y - b.y).map((x) => x.id);
+          if (ids.join() === open.map((x) => x.id).join()) return;
+          state.tasks = ids.map((id) => state.tasks.find((x) => x.id === id)).concat(state.tasks.filter((x) => !ids.includes(x.id)));
+          state.taskOrderedBy = Object.assign({}, state.taskOrderedBy, { [map.id]: { who: 'board', at: new Date().toISOString() } });
+          save('/task/order', { roadmap: map.id, ids });
+          setTimeout(() => { if (state.sheet === s) drawSheet(); }, 0);
+        });
+        list.append(r);
+      });
+      if (open.length) body.append(list);
+
+      if (lost.length) {
+        const sec = section('From a roadmap that was removed'); const l = el('div', 'tasks');
+        lost.forEach((k, i) => l.append(row(k, i, false))); sec.append(l);
+      }
+      body.append(el('p', 'note', 'Any Claude session can drop a task here for later, or suggest one. Tick a task when it is done; press Start to open it as a new session on your desktop.'));
+      return;
+    }
+
+    if (s.kind === 'rested') {
+      $('sheet-title').textContent = 'Resting threads';
+      const rows = el('div', 'rows');
+      threads().filter((t) => t.rested).forEach((t) => {
+        const r = el('div', 'row'); r.append(el('span', null, t.title));
+        const b = el('button', 'btn small', 'Bring back'); b.type = 'button';
+        b.addEventListener('click', () => { b.disabled = true; save('/rest', { thread: t.id, rested: false }); });
+        r.append(b); rows.append(r);
+      });
+      if (!rows.children.length) rows.append(el('p', 'note', 'Nothing is resting.'));
+      body.append(rows, el('p', 'note', 'A resting thread is off the board. It comes back when you bring it back here, or when its session reports new work.'));
+      return;
+    }
+
+    if (s.kind === 'repo') {
+      $('sheet-title').textContent = 'Repo';
+      if (state.manual) body.append(repoForm({}, null, () => { state.manual = false; drawSheet(); }));
+      else {
+        const add = el('button', 'btn small', 'Add a link'); add.type = 'button'; add.style.alignSelf = 'flex-start';
+        add.addEventListener('click', () => { state.manual = true; drawSheet(); });
+        body.append(add);
+      }
+      if (!state.repo.length) { body.append(el('p', 'note', 'Nothing saved yet. Open a thread and use "Add to repo" next to one of its links.')); return; }
+      // "Acme > Sales" sits under the heading Acme, in the group Sales.
+      const tops = new Map();
+      for (const r of state.repo) {
+        const parts = String(r.category || 'Unsorted').split(' > ');
+        const top = parts[0], sub = parts.slice(1).join(' > ');
+        if (!tops.has(top)) tops.set(top, new Map());
+        const m = tops.get(top); if (!m.has(sub)) m.set(sub, []); m.get(sub).push(r);
+      }
+      for (const [top, subs] of [...tops.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        const shelf = el('section', 'shelf'); shelf.append(el('h4', null, top));
+        for (const [sub, items] of [...subs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+          if (sub) shelf.append(el('div', 'sub', sub));
+          for (const r of items) {
+            const card = el('div', 'link'); const topRow = el('div', 'top');
+            topRow.append(anchor(r.url, r.label));
+            const rm = el('button', 'quiet', 'Remove'); rm.type = 'button'; rm.setAttribute('aria-label', 'Remove ' + r.label + ' from the repo');
+            rm.addEventListener('click', () => { rm.disabled = true; save('/repo/remove', { id: r.id }); });
+            topRow.append(rm); card.append(topRow);
+            if (r.desc) card.append(el('div', 'desc', r.desc));
+            if (r.threadTitle) card.append(el('div', 'from', 'from ' + r.threadTitle));
+            shelf.append(card);
+          }
+        }
+        body.append(shelf);
+      }
+      return;
+    }
+
+    const t = threads().find((x) => x.id === s.id);
+    if (!t) { closeSheet(); return; }
+    $('sheet-title').textContent = t.title;
+
+    const st = el('div', 'status');
+    st.append(el('span', 'pill ' + (t.idle ? 'idle' : t.status), word(t)), el('span', null, 'last report ' + ago(t.updated) + (t.sessions > 1 ? ' · ' + t.sessions + ' sessions' : '')));
+    if (t.forkOfTitle) st.append(el('span', null, '· forked from ' + t.forkOfTitle));
+    body.append(st);
+
+    const sid = String(t.session || t.id);
+    if (/^local_[0-9a-f-]{36}$/.test(sid)) {
+      const go = el('div', 'go'); go.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:10px';
+      const take = el('button', 'btn primary', 'Take me there'); take.type = 'button';
+      const said = el('span', 'note', '');
+      take.addEventListener('click', async () => {
+        take.disabled = true; said.textContent = 'Sending to your desktop.';
+        try {
+          const r = await api('POST', '/goto', { session: sid });
+          said.textContent = r.helper ? 'Opening this session in Claude on your desktop.' : 'Sent, but the desktop helper is not running, so nothing will open there.';
+        } catch (err) { said.textContent = 'Could not send it. Try again.'; }
+        take.disabled = false;
+      });
+      const here = el('a', 'quiet', 'Open on this device'); here.href = 'claude://claude.ai/epitaxy/' + sid;
+      go.append(take, here, said); body.append(go);
+    }
+
+    // Where the thread stands. Until a session writes a summary, the latest line stands in.
+    const lines = t.lines || [];
+    const where = section(t.summary ? 'Where we are' : 'Latest');
+    where.append(el('p', 'where', t.summary || (lines.length ? lines[lines.length - 1].note : 'Nothing reported yet.')));
+
+    if ((t.links || []).length) {
+      const sec = section('Links'); const list = el('div', 'links');
+      t.links.forEach((l) => {
+        const card = el('div', 'link'); const topRow = el('div', 'top');
+        topRow.append(anchor(l.url, l.label));
+        if (l.inRepo) topRow.append(el('span', 'tag', 'In repo'));
+        else if (state.adding !== l.url) {
+          const add = el('button', 'btn small', 'Add to repo'); add.type = 'button';
+          add.addEventListener('click', () => { state.adding = l.url; drawSheet(); });
+          topRow.append(add);
+        }
+        card.append(topRow);
+        if (l.desc) card.append(el('div', 'desc', l.desc));
+        if (l.category) card.append(el('div', 'cat', l.category.split(' > ').join(' → ')));
+        if (state.adding === l.url && !l.inRepo) card.append(repoForm(l, t, () => { state.adding = null; drawSheet(); }));
+        list.append(card);
+      });
+      sec.append(list);
+    }
+
+    if (lines.length) {
+      const sec = section('So far'); const log = el('ul', 'log');
+      lines.forEach((e) => {
+        const li = el('li');
+        li.append(el('time', null, new Date(e.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })), el('div', null, String(e.note)));
+        log.append(li);
+      });
+      sec.append(log);
+    }
+
+    const rest = el('button', 'btn', t.rested ? 'Bring back to the board' : 'Rest this thread'); rest.type = 'button'; rest.style.alignSelf = 'flex-start';
+    rest.addEventListener('click', async () => { rest.disabled = true; const ok = await save('/rest', { thread: t.id, rested: !t.rested }); if (ok && !t.rested) closeSheet(); });
+    body.append(rest);
+    if (!t.rested) body.append(el('p', 'note', 'Resting takes the thread off the board. It returns when you bring it back, or when its session reports new work.'));
+  }
+
+  $('btn-report').addEventListener('click', () => openSheet({ kind: 'report' }));
+  $('btn-repo').addEventListener('click', () => openSheet({ kind: 'repo' }));
+  $('btn-rested').addEventListener('click', () => openSheet({ kind: 'rested' }));
+
+  new ResizeObserver(render).observe($('stage'));
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(render);
+  setInterval(render, 60000);
+  setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (state.fetched || 0) > 15000) refresh(); });
+  render();
+  if (key()) refresh(); else showGate('');
+})();
+</script>
+</body>
+</html>

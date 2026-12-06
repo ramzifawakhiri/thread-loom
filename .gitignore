@@ -1,0 +1,7 @@
+node_modules/
+.firebase/
+hosting/firebase.json
+hosting/.firebaserc
+hosting/public/config.js
+*.log
+.env*
