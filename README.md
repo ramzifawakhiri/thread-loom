@@ -114,7 +114,8 @@ node ~/.claude/skills/thread-board/goto-watch.mjs
 ```
 
 Step 8 of the setup can start it at every sign-in (Windows and macOS). If the helper is not
-running, the board says so and opens the session on the device you are on instead.
+running, the board says so. Start then opens the new session on the device you are on;
+Take me there shows an "Open on this device" link.
 
 The helper uses the desktop app's own `claude://` links. Those links are not documented by
 Anthropic and may change with an app update; if they do, these two buttons stop working and
@@ -160,8 +161,12 @@ Then delete the Firestore collections `threadboard_events`, `threadboard_meta`,
   (the skill explains this to Claude).
 - Tasks have no due date or owner.
 - Status comes only from session reports; it cannot be changed on the board.
-- macOS and Linux installs, and the helper at sign-in on macOS, were written but not run by
-  the author; the setup was run on Windows.
+- The setup has been run on Windows, on a project that already had billing, Firebase and
+  Firestore. The path through a brand-new project (switching on Firebase, creating the
+  database), macOS and Linux, and the helper at sign-in were written but not run by the
+  author. If a step fails there, the message says what to fix; please open an issue.
+- If `~/.claude/thread-board` already holds another Thread Loom install, the setup asks
+  before replacing it. Use `--home <folder>` to try a second install beside it.
 
 ## License
 

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const HOME = process.env.THREAD_BOARD_HOME || path.join(os.homedir(), '.claude', 'thread-board');
+const HOME = process.env.THREAD_BOARD_HOME || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'thread-board');
 const cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8'));
 const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
 const SESSION = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

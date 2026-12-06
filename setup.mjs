@@ -6,7 +6,7 @@
 // For scripts and tests every answer can be given up front:
 //   node setup.mjs --yes --project <id> --region <region> --site <name> [--function <name>]
 //       [--prefix <collection prefix>] [--firestore-location <loc>] [--tz <zone>] [--owner <name>]
-//       [--home <folder used in place of ~/.claude>] [--claude-md] [--helper] [--only <step>]
+//       [--home <folder used in place of ~/.claude>] [--claude-md] [--helper] [--overwrite] [--only <step>]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,7 @@ const WIN = process.platform === 'win32';
 /* ---------- arguments ---------- */
 const flags = {};
 {
-  const BOOL = new Set(['yes', 'claude-md', 'helper', 'help']);
+  const BOOL = new Set(['yes', 'claude-md', 'helper', 'overwrite', 'help']);
   const a = process.argv.slice(2);
   for (let i = 0; i < a.length; i++) {
     if (!a[i].startsWith('--')) continue;
@@ -130,7 +130,7 @@ S.answers = async () => {
   ctx.project = await ask('project', 'Google Cloud project id', /^[a-z][a-z0-9-]{4,29}$/.test(current) ? current : '',
     (v) => (/^[a-z][a-z0-9-]{4,29}$/.test(v) ? '' : 'A project id is 6 to 30 lowercase letters, digits and dashes. Create one at https://console.cloud.google.com/projectcreate'),
     'Which project should hold the board? Use an existing one or create one first at https://console.cloud.google.com/projectcreate');
-  ctx.region = await ask('region', 'Region for the function', 'us-central1', (v) => (/^[a-z]+-[a-z]+[0-9]$/.test(v) ? '' : 'A region looks like us-central1 or europe-west1.'),
+  ctx.region = await ask('region', 'Region for the function', 'us-central1', (v) => (/^[a-z]+-[a-z]+[0-9]{1,2}$/.test(v) ? '' : 'A region looks like us-central1 or europe-west1.'),
     'Pick the region closest to you (us-central1, europe-west1, asia-southeast1, me-central1, ...).');
   ctx.site = await ask('site', 'Name of the board site', 'thread-loom-' + crypto.randomBytes(2).toString('hex'),
     (v) => (/^[a-z0-9][a-z0-9-]{4,28}[a-z0-9]$/.test(v) ? '' : 'A site name is 6 to 30 lowercase letters, digits and dashes.'),
@@ -204,6 +204,12 @@ S.keys = async () => {
 };
 
 S.function = async () => {
+  const there = run('gcloud', ['functions', 'describe', ctx.fn, '--gen2', '--region', ctx.region, '--project', ctx.project, '--format=value(name)']);
+  if (there.ok && there.out && !state.url) {
+    warn(`A function named "${ctx.fn}" already exists in ${ctx.project} (${ctx.region}), and this setup did not make it.`);
+    note('Deploying would replace it: its keys, its settings and the addresses allowed to call it.');
+    if (!(await confirm('overwrite', 'Replace that function?', false))) stop(`Left "${ctx.fn}" alone. Run the setup again and choose another function name (and pass --prefix <name>_ to keep its data apart).`);
+  }
   ctx.origins = [`https://${ctx.site}.web.app`, `https://${ctx.site}.firebaseapp.com`];
   const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
   const key = fs.readFileSync(path.join(HOME, 'board-key'), 'utf8').trim();
@@ -338,6 +344,12 @@ try {
   if (flags.home) note(`Using ${CLAUDE} in place of ~/.claude`);
   if (state.board && !YES) note(`Found an earlier install (${state.board}). Your earlier answers are offered as defaults.`);
   const only = flags.only ? String(flags.only).split(',') : null;
+  const old = readJson(path.join(HOME, 'config.json'), {});
+  if (old.url && !state.url && !(only && !only.includes('skill') && !only.includes('keys'))) {
+    say(); warn(`${HOME} already holds a Thread Loom install that this setup did not make (${old.board_url || old.url}).`);
+    note('Going on would replace its skill files and point this machine at the new board. Its keys are kept as they are.');
+    if (!(await confirm('overwrite', 'Go on and replace it?', false))) stop('Left the existing install alone. To try this one beside it, pass --home <another folder>.');
+  }
   if (only && only.some((s) => !STEPS.includes(s))) stop(`--only takes: ${STEPS.join(', ')}`);
   for (const id of STEPS) {
     if (only && !only.includes(id) && id !== 'answers') continue;
@@ -350,7 +362,7 @@ try {
 } catch (err) {
   if (rl) rl.close();
   say();
-  if (err instanceof Stop) { say(red('Stopped at step ' + stepNo + ': ') + err.message); say(); say(dim('Fix that and run "node setup.mjs" again: it carries on with your earlier answers.')); }
+  if (err instanceof Stop) { say(red(stepNo ? `Stopped at step ${stepNo}: ` : 'Stopped: ') + err.message); say(); say(dim('Fix that and run "node setup.mjs" again: it carries on with your earlier answers.')); }
   else { say(red('Setup failed: ') + (err && err.stack ? err.stack : err)); }
   process.exit(1);
 }

@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const HOME = process.env.THREAD_BOARD_HOME || path.join(os.homedir(), '.claude', 'thread-board');
+const HOME = process.env.THREAD_BOARD_HOME || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'thread-board');
 const cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8'));
 const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
 const sharedPath = path.join(HOME, 'threads.json'); // the shared file every session reads and updates
