@@ -1,5 +1,7 @@
 # Thread Loom
 
+![The Thread Loom board: sessions on the left drawn as threads into the goals of a roadmap, forks on the right](docs/board.png)
+
 A visual board of your open Claude Code sessions. Each session is a **thread**, drawn as a
 line into the goal it serves on one of your roadmaps. Open a thread and you see where you
 reached in it: a short summary, its links, and what was achieved so far.
@@ -19,6 +21,12 @@ Sessions put themselves on the board through a small Claude Code skill. You only
   open a new Claude session with the task written in.
 - **Take me there:** open the board on a tablet and jump to a session on your desktop.
 - **Today's report:** what was done today, grouped by goal, ready to copy.
+
+| Open a thread: where you reached, its links, what was done | The task bag of a roadmap |
+|---|---|
+| ![A thread opened: status, Take me there, the summary, links with Add to repo, and the notes so far](docs/thread.png) | ![The task bag: tasks in priority order with a checkbox, Start and Remove](docs/tasks.png) |
+
+The screenshots show made-up example data.
 
 It runs in **your own** Google Cloud project. Nothing is shared with anyone else.
 
